@@ -96,7 +96,11 @@
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
-  const SERVICES = [0xFFE0, 0xFFF0, 0xFFE5, 0xFEE0, "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000ffe0-0000-1000-8000-00805f9b34fb"];
+  const SERVICES = [0xFFE0, 0xFFF0, 0xFFE5, 0xFFB0, 0xFFC0, 0xFFD0, 0xFEE0, 0xAE00, 0xAF00, 0xA002, 0x18F0, 0x1800, 0x1801, 0x180A,
+    "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "49535343-fe7d-4ae5-8fa9-9fafd205e455", "0000ffe0-0000-1000-8000-00805f9b34fb"];
+  let log = [];
+  function step(t) { log.push(t); showMsg(log.join(" > ")); }
+  function errText(e) { return (e && (e.message || e.name)) || String(e) || "error desconocido"; }
   let device = null, chr = null, canNoResp = false, rxBuf = "", sendQueue = Promise.resolve();
   let holdTimer = null;
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -116,7 +120,7 @@
     if (!chr) return;
     const data = enc.encode(cmd);
     sendQueue = sendQueue.then(() => (canNoResp ? chr.writeValueWithoutResponse(data) : chr.writeValueWithResponse(data)))
-      .catch((e) => showMsg("Error al enviar: " + e.message));
+      .catch((e) => showMsg("Error al enviar: " + errText(e)));
   }
 
   function onData(ev) {
@@ -139,14 +143,22 @@
       showMsg("Este navegador no soporta Bluetooth web. En iPhone abre esta pagina con la app gratuita Bluefy.");
       return;
     }
+    log = [];
     try {
-      showMsg("");
+      step("buscando");
       device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+      step("elegido " + (device.name || "sin nombre"));
       device.addEventListener("gattserverdisconnected", () => { chr = null; setConnected(false); showMsg("Bluetooth desconectado."); });
       const server = await device.gatt.connect();
-      const services = await server.getPrimaryServices();
+      step("conectado");
+      let services = [];
+      try { services = await server.getPrimaryServices(); }
+      catch (e) { throw new Error("no pude leer servicios (" + errText(e) + ")"); }
+      step("servicios: " + services.map((s) => s.uuid.slice(4, 8)).join(","));
       for (const s of services) {
-        for (const c of await s.getCharacteristics()) {
+        let chars = [];
+        try { chars = await s.getCharacteristics(); } catch (e) { continue; }
+        for (const c of chars) {
           const pr = c.properties;
           if ((pr.write || pr.writeWithoutResponse) && pr.notify) {
             chr = c; canNoResp = !!pr.writeWithoutResponse; break;
@@ -154,12 +166,14 @@
         }
         if (chr) break;
       }
-      if (!chr) throw new Error("No encontre el canal serial del modulo.");
+      if (!chr) throw new Error("no encontre canal serial");
       await chr.startNotifications();
       chr.addEventListener("characteristicvaluechanged", onData);
+      showMsg("");
       setConnected(true);
     } catch (e) {
-      if (e.name !== "NotFoundError") showMsg("No se pudo conectar: " + e.message);
+      if (e && e.name === "NotFoundError") { showMsg(""); }
+      else showMsg("Fallo: " + log.join(" > ") + " > " + errText(e));
       setConnected(false);
     }
   }
