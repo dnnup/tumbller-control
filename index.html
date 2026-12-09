@@ -158,20 +158,33 @@
       device.addEventListener("gattserverdisconnected", () => { chr = null; setConnected(false); showMsg("Bluetooth desconectado."); });
       const server = await device.gatt.connect();
       step("conectado");
-      let services = [];
-      try { services = await server.getPrimaryServices(); }
-      catch (e) { throw new Error("no pude leer servicios (" + errText(e) + ")"); }
-      step("servicios: " + services.map((s) => s.uuid.slice(4, 8)).join(","));
-      for (const s of services) {
-        let chars = [];
-        try { chars = await s.getCharacteristics(); } catch (e) { continue; }
-        for (const c of chars) {
-          const pr = c.properties;
-          if ((pr.write || pr.writeWithoutResponse) && pr.notify) {
-            chr = c; canNoResp = !!pr.writeWithoutResponse; break;
+      // Ruta directa (DX-BT16: servicio FFE0, canal FFE1 para enviar y recibir)
+      try {
+        const svc = await server.getPrimaryService(u16("ffe0"));
+        step("servicio ffe0");
+        chr = await svc.getCharacteristic(u16("ffe1"));
+        canNoResp = !!chr.properties.writeWithoutResponse;
+        step("canal ffe1");
+      } catch (e) {
+        step("directo fallo: " + errText(e));
+        chr = null;
+      }
+      if (!chr) {
+        let services = [];
+        try { services = await server.getPrimaryServices(); }
+        catch (e) { throw new Error("no pude leer servicios (" + errText(e) + ")"); }
+        step("servicios: " + services.map((s) => s.uuid.slice(4, 8)).join(","));
+        for (const s of services) {
+          let chars = [];
+          try { chars = await s.getCharacteristics(); } catch (e) { continue; }
+          for (const c of chars) {
+            const pr = c.properties;
+            if ((pr.write || pr.writeWithoutResponse) && pr.notify) {
+              chr = c; canNoResp = !!pr.writeWithoutResponse; break;
+            }
           }
+          if (chr) break;
         }
-        if (chr) break;
       }
       if (!chr) throw new Error("no encontre canal serial");
       await chr.startNotifications();
