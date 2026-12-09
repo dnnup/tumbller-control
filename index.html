@@ -126,11 +126,13 @@
       withResponse: () => wchr.writeValueWithResponse(data),
       legacy: () => wchr.writeValue(data),
     };
-    const order = writeMethod ? [writeMethod] : ["withoutResponse", "withResponse", "legacy"];
+    const pr = wchr.properties || {};
+    const preferred = pr.write ? ["withResponse", "legacy", "withoutResponse"] : ["withoutResponse", "legacy", "withResponse"];
+    const order = writeMethod ? [writeMethod] : preferred;
     let lastErr;
     for (const name of order) {
       if (typeof (name === "legacy" ? wchr.writeValue : wchr[name === "withResponse" ? "writeValueWithResponse" : "writeValueWithoutResponse"]) !== "function") continue;
-      try { await methods[name](); writeMethod = name; return; } catch (e) { lastErr = e; }
+      try { await methods[name](); writeMethod = name; const b = $("chan"); if (b) b.title = "metodo: " + name; return; } catch (e) { lastErr = e; }
     }
     writeMethod = null;
     throw lastErr || new Error("sin metodo de escritura");
