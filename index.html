@@ -96,11 +96,12 @@
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
-  const SERVICES = [0xFFE0, 0xFFF0, 0xFFE5, 0xFFB0, 0xFFC0, 0xFFD0, 0xFEE0, 0xAE00, 0xAF00, 0xA002, 0x18F0, 0x1800, 0x1801, 0x180A,
-    "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "49535343-fe7d-4ae5-8fa9-9fafd205e455", "0000ffe0-0000-1000-8000-00805f9b34fb"];
+  const u16 = (n) => "0000" + n + "-0000-1000-8000-00805f9b34fb";
+  const SERVICES = ["ffe0", "fff0", "ffe5", "ffb0", "ffc0", "ffd0", "fee0", "ae00", "af00", "a002", "18f0"].map(u16)
+    .concat(["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "49535343-fe7d-4ae5-8fa9-9fafd205e455"]);
   let log = [];
   function step(t) { log.push(t); showMsg(log.join(" > ")); }
-  function errText(e) { return (e && (e.message || e.name)) || String(e) || "error desconocido"; }
+  function errText(e) { return (e && e.name ? e.name + ": " : "") + ((e && e.message) || String(e)); }
   let device = null, chr = null, canNoResp = false, rxBuf = "", sendQueue = Promise.resolve();
   let holdTimer = null;
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -146,7 +147,13 @@
     log = [];
     try {
       step("buscando");
-      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+      try {
+        device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+      } catch (e1) {
+        if (e1 && e1.name === "NotFoundError") throw e1;
+        step("reintento");
+        device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [u16("ffe0")] });
+      }
       step("elegido " + (device.name || "sin nombre"));
       device.addEventListener("gattserverdisconnected", () => { chr = null; setConnected(false); showMsg("Bluetooth desconectado."); });
       const server = await device.gatt.connect();
