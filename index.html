@@ -90,6 +90,7 @@
     <span class="blank"></span><button data-cmd="b" aria-label="Atras">▼</button><span class="blank"></span>
   </section>
 
+  <button id="chan" class="connect off" style="font-size:13px;padding:8px 12px">Canal de envio: FFE2 (tocar para cambiar)</button>
   <p class="note">Mantén pulsada una flecha para moverlo; al soltar se detiene. Si se cae, levántalo derecho y espera 1 segundo.</p>
 </main>
 
@@ -102,7 +103,7 @@
   let log = [];
   function step(t) { log.push(t); showMsg(log.join(" > ")); }
   function errText(e) { return (e && e.name ? e.name + ": " : "") + ((e && e.message) || String(e)); }
-  let device = null, chr = null, canNoResp = false, rxBuf = "", sendQueue = Promise.resolve();
+  let device = null, chr = null, wchr = null, w1 = null, w2 = null, useW2 = true, canNoResp = false, rxBuf = "", sendQueue = Promise.resolve();
   let holdTimer = null;
   const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -121,22 +122,29 @@
   let writeMethod = null;
   async function writeData(data) {
     const methods = {
-      withoutResponse: () => chr.writeValueWithoutResponse(data),
-      withResponse: () => chr.writeValueWithResponse(data),
-      legacy: () => chr.writeValue(data),
+      withoutResponse: () => wchr.writeValueWithoutResponse(data),
+      withResponse: () => wchr.writeValueWithResponse(data),
+      legacy: () => wchr.writeValue(data),
     };
     const order = writeMethod ? [writeMethod] : ["withoutResponse", "withResponse", "legacy"];
     let lastErr;
     for (const name of order) {
-      if (typeof (name === "legacy" ? chr.writeValue : chr[name === "withResponse" ? "writeValueWithResponse" : "writeValueWithoutResponse"]) !== "function") continue;
+      if (typeof (name === "legacy" ? wchr.writeValue : wchr[name === "withResponse" ? "writeValueWithResponse" : "writeValueWithoutResponse"]) !== "function") continue;
       try { await methods[name](); writeMethod = name; return; } catch (e) { lastErr = e; }
     }
     writeMethod = null;
     throw lastErr || new Error("sin metodo de escritura");
   }
 
+  function pickWriteChannel() {
+    wchr = (useW2 && w2) ? w2 : w1;
+    writeMethod = null;
+    const b = $("chan");
+    if (b) b.textContent = "Canal de envio: " + ((wchr && wchr === w2) ? "FFE2" : "FFE1") + " (tocar para cambiar)";
+  }
+
   function send(cmd) {
-    if (!chr) return;
+    if (!wchr) return;
     const data = enc.encode(cmd);
     sendQueue = sendQueue.then(() => writeData(data)).then(() => showMsg(""))
       .catch((e) => showMsg("Error al enviar: " + errText(e)));
@@ -173,7 +181,7 @@
         device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [u16("ffe0")] });
       }
       step("elegido " + (device.name || "sin nombre"));
-      device.addEventListener("gattserverdisconnected", () => { chr = null; setConnected(false); showMsg("Bluetooth desconectado."); });
+      device.addEventListener("gattserverdisconnected", () => { chr = null; wchr = null; w1 = null; w2 = null; setConnected(false); showMsg("Bluetooth desconectado."); });
       const server = await device.gatt.connect();
       step("conectado");
       // Ruta directa (DX-BT16: servicio FFE0, canal FFE1 para enviar y recibir)
@@ -183,6 +191,8 @@
         chr = await svc.getCharacteristic(u16("ffe1"));
         canNoResp = !!chr.properties.writeWithoutResponse;
         step("canal ffe1");
+        w1 = chr; w2 = null;
+        try { w2 = await svc.getCharacteristic(u16("ffe2")); step("canal ffe2"); } catch (e) { step("sin ffe2"); }
       } catch (e) {
         step("directo fallo: " + errText(e));
         chr = null;
@@ -205,6 +215,8 @@
         }
       }
       if (!chr) throw new Error("no encontre canal serial");
+      if (!w1) w1 = chr;
+      pickWriteChannel();
       await chr.startNotifications();
       chr.addEventListener("characteristicvaluechanged", onData);
       showMsg("");
@@ -220,6 +232,7 @@
     if (device && device.gatt.connected) device.gatt.disconnect(); else connect();
   });
 
+  $("chan").addEventListener("click", () => { useW2 = !useW2; pickWriteChannel(); });
   $("mBalance").addEventListener("click", () => { send("M"); setModeUI(false); });
   $("mAuto").addEventListener("click", () => { send("A"); setModeUI(true); });
   $("stop").addEventListener("click", () => { send("s"); setModeUI(false); });
