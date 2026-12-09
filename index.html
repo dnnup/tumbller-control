@@ -59,6 +59,9 @@
   .pad button.down { background: var(--pad-active); color: var(--accent-fg); }
   .pad .stop { background: var(--bad); color: #fff; font-size: 16px; font-weight: 700; }
   .pad .blank { visibility: hidden; }
+  .recover { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .check input { width: 20px; height: 20px; accent-color: var(--accent); }
   .note { color: var(--muted); font-size: 13px; margin: 0; }
   .banner { color: var(--bad); font-size: 14px; margin: 0; }
   :disabled { opacity: .45; }
@@ -90,8 +93,12 @@
     <span class="blank"></span><button data-cmd="b" aria-label="Atras">▼</button><span class="blank"></span>
   </section>
 
+  <section class="recover panel">
+    <button id="stand" class="connect">Levantar</button>
+    <label class="check"><input type="checkbox" id="auto" checked> Levantarse solo si se cae</label>
+  </section>
   <button id="chan" class="connect off" style="font-size:13px;padding:8px 12px">Canal de envio: FFE2 (tocar para cambiar)</button>
-  <p class="note">Mantén pulsada una flecha para moverlo; al soltar se detiene. Si se cae, levántalo derecho y espera 1 segundo.</p>
+  <p class="note">Mantén pulsada una flecha para moverlo; al soltar se detiene. Si se cae hacia adelante intenta levantarse solo; también puedes pulsar Levantar o el botón del robot. Si queda acostado, levántalo a mano.</p>
 </main>
 
 <script>
@@ -159,11 +166,12 @@
       const line = rxBuf.slice(0, i).trim(); rxBuf = rxBuf.slice(i + 1);
       const p = line.split(",");
       if (p[0] !== "ST" || p.length < 4) continue;
-      const names = { B: "Balance", A: "Autonomo", X: "Detenido" };
+      const names = { B: "Balance", A: "Autonomo", X: "Caido", U: "Levantandose" };
       $("st").textContent = names[p[1]] || p[1];
       $("bat").textContent = p[2] + " V";
       $("dist").textContent = p[3] + " cm";
-      if (p[1] !== "X") setModeUI(p[1] === "A");
+      if (p[1] === "A" || p[1] === "B") setModeUI(p[1] === "A");
+      if (p[4] !== undefined && !autoTouched) $("auto").checked = p[4] === "1";
     }
   }
 
@@ -235,6 +243,9 @@
   });
 
   $("chan").addEventListener("click", () => { useW2 = !useW2; pickWriteChannel(); });
+  let autoTouched = false;
+  $("stand").addEventListener("click", () => send("u"));
+  $("auto").addEventListener("change", (e) => { autoTouched = true; send(e.target.checked ? "R" : "Q"); setTimeout(() => { autoTouched = false; }, 1500); });
   $("mBalance").addEventListener("click", () => { send("M"); setModeUI(false); });
   $("mAuto").addEventListener("click", () => { send("A"); setModeUI(true); });
   $("stop").addEventListener("click", () => { send("s"); setModeUI(false); });
