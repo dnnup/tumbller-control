@@ -52,13 +52,16 @@
   }
   .mode small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-top: 2px; }
   .mode.active { border-color: var(--accent); }
-  .pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 10px; aspect-ratio: 1 / 1; width: min(100%, 360px); margin: 0 auto; }
-  .pad button {
-    background: var(--pad); border: 0; border-radius: 16px; font-size: 34px; touch-action: none;
-  }
-  .pad button.down { background: var(--pad-active); color: var(--accent-fg); }
-  .pad .stop { background: var(--bad); color: #fff; font-size: 16px; font-weight: 700; }
-  .pad .blank { visibility: hidden; }
+  .joywrap { display: grid; gap: 14px; justify-items: center; }
+  .joy { position: relative; width: min(100%, 300px); aspect-ratio: 1 / 1; touch-action: none; }
+  .joy-ring { position: absolute; inset: 0; border-radius: 50%; background: var(--pad); border: 2px solid var(--line); }
+  .joy-ring::before, .joy-ring::after { content: ""; position: absolute; background: var(--line); }
+  .joy-ring::before { left: 50%; top: 10%; bottom: 10%; width: 2px; transform: translateX(-50%); }
+  .joy-ring::after { top: 50%; left: 10%; right: 10%; height: 2px; transform: translateY(-50%); }
+  .knob { position: absolute; left: 50%; top: 50%; width: 34%; aspect-ratio: 1 / 1; border-radius: 50%;
+    background: var(--accent); transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+  .knob.idle { transition: transform .12s ease-out; }
+  .stopbtn { background: var(--bad); color: #fff; border: 0; border-radius: 12px; padding: 12px 40px; font-weight: 700; letter-spacing: .05em; }
   .recover { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 15px; }
   .check input { width: 20px; height: 20px; accent-color: var(--accent); }
@@ -87,10 +90,12 @@
     <button id="mAuto" class="mode">Autonomo<small>esquiva obstaculos</small></button>
   </section>
 
-  <section class="pad" id="pad" aria-label="Control manual">
-    <span class="blank"></span><button data-cmd="f" aria-label="Adelante">▲</button><span class="blank"></span>
-    <button data-cmd="l" aria-label="Izquierda">◀</button><button id="stop" class="stop">STOP</button><button data-cmd="r" aria-label="Derecha">▶</button>
-    <span class="blank"></span><button data-cmd="b" aria-label="Atras">▼</button><span class="blank"></span>
+  <section class="joywrap" aria-label="Joystick">
+    <div id="joy" class="joy" role="application" aria-label="Joystick de movimiento">
+      <div class="joy-ring"></div>
+      <div id="knob" class="knob"></div>
+    </div>
+    <button id="stop" class="stopbtn">STOP</button>
   </section>
 
   <section class="recover panel">
@@ -98,7 +103,7 @@
     <label class="check"><input type="checkbox" id="auto" checked> Levantarse solo si se cae</label>
   </section>
   <button id="chan" class="connect off" style="font-size:13px;padding:8px 12px">Canal de envio: FFE2 (tocar para cambiar)</button>
-  <p class="note">Mantén pulsada una flecha para moverlo; al soltar se detiene. Si se cae hacia adelante intenta levantarse solo; también puedes pulsar Levantar o el botón del robot. Si queda acostado, levántalo a mano.</p>
+  <p class="note">Mueve el joystick para avanzar, girar o ir en diagonal; al soltar se detiene. Si se cae hacia adelante intenta levantarse solo; también puedes pulsar Levantar o el botón del robot. Si queda acostado, levántalo a mano.</p>
 </main>
 
 <script>
@@ -111,7 +116,6 @@
   function step(t) { log.push(t); showMsg(log.join(" > ")); }
   function errText(e) { return (e && e.name ? e.name + ": " : "") + ((e && e.message) || String(e)); }
   let device = null, chr = null, wchr = null, w1 = null, w2 = null, useW2 = true, canNoResp = false, rxBuf = "", sendQueue = Promise.resolve();
-  let holdTimer = null;
   const enc = new TextEncoder(), dec = new TextDecoder();
 
   function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.hidden = !t; }
@@ -250,24 +254,47 @@
   $("mAuto").addEventListener("click", () => { send("A"); setModeUI(true); });
   $("stop").addEventListener("click", () => { send("s"); setModeUI(false); });
 
-  // Flechas: repiten el comando mientras se mantienen pulsadas
-  function press(btn) {
-    const cmd = btn.dataset.cmd;
-    btn.classList.add("down"); setModeUI(false);
-    send(cmd);
-    clearInterval(holdTimer);
-    holdTimer = setInterval(() => send(cmd), 150);
+  // Joystick: x (derecha +) e y (adelante +) de -100 a 100. Permite diagonales.
+  const joy = $("joy"), knob = $("knob");
+  let joyActive = false, lastJ = "", sendingJoy = false;
+  function joyVec(ev) {
+    const r = joy.getBoundingClientRect();
+    const R = r.width / 2, maxMove = R * 0.66;
+    let dx = ev.clientX - (r.left + R), dy = ev.clientY - (r.top + R);
+    const d = Math.hypot(dx, dy);
+    if (d > maxMove) { dx = dx / d * maxMove; dy = dy / d * maxMove; }
+    knob.classList.remove("idle");
+    knob.style.transform = "translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))";
+    let x = Math.round(dx / maxMove * 100), y = Math.round(-dy / maxMove * 100);
+    if (Math.abs(x) < 10) x = 0;   // zona muerta
+    if (Math.abs(y) < 10) y = 0;
+    return { x, y };
   }
-  function release(btn) {
-    btn.classList.remove("down");
-    if (holdTimer) { clearInterval(holdTimer); holdTimer = null; send("s"); }
+  function sendJoy(v, force) {
+    const msg = "J," + v.x + "," + v.y + "\n";
+    if (!force && msg === lastJ) return;
+    if (!force && sendingJoy) return;   // no acumular paquetes
+    lastJ = msg; sendingJoy = true;
+    send(msg);
+    sendQueue = sendQueue.then(() => { sendingJoy = false; });
   }
-  document.querySelectorAll("[data-cmd]").forEach((btn) => {
-    btn.addEventListener("pointerdown", (e) => { btn.setPointerCapture(e.pointerId); press(btn); });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) => btn.addEventListener(t, () => release(btn)));
-    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  let curV = { x: 0, y: 0 }, joyTimer = null;
+  joy.addEventListener("pointerdown", (e) => {
+    joy.setPointerCapture(e.pointerId); joyActive = true; setModeUI(false);
+    curV = joyVec(e); sendJoy(curV, true);
+    clearInterval(joyTimer);
+    joyTimer = setInterval(() => { sendJoy(curV, true); }, 120);  // repite para que no expire
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearInterval(holdTimer); holdTimer = null; send("s"); } });
+  joy.addEventListener("pointermove", (e) => { if (joyActive) { curV = joyVec(e); sendJoy(curV, false); } });
+  function joyEnd() {
+    if (!joyActive) return;
+    joyActive = false; clearInterval(joyTimer); joyTimer = null;
+    knob.classList.add("idle"); knob.style.transform = "translate(-50%, -50%)";
+    curV = { x: 0, y: 0 }; lastJ = ""; sendJoy(curV, true); send("s");
+  }
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) => joy.addEventListener(t, joyEnd));
+  joy.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { joyEnd(); send("s"); } });
 })();
 </script>
 </body>
