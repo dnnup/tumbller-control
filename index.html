@@ -117,10 +117,28 @@
     $("mBalance").classList.toggle("active", !a);
   }
 
+  // Bluefy no acepta todos los metodos de escritura; probamos hasta que uno funcione
+  let writeMethod = null;
+  async function writeData(data) {
+    const methods = {
+      withoutResponse: () => chr.writeValueWithoutResponse(data),
+      withResponse: () => chr.writeValueWithResponse(data),
+      legacy: () => chr.writeValue(data),
+    };
+    const order = writeMethod ? [writeMethod] : ["withoutResponse", "withResponse", "legacy"];
+    let lastErr;
+    for (const name of order) {
+      if (typeof (name === "legacy" ? chr.writeValue : chr[name === "withResponse" ? "writeValueWithResponse" : "writeValueWithoutResponse"]) !== "function") continue;
+      try { await methods[name](); writeMethod = name; return; } catch (e) { lastErr = e; }
+    }
+    writeMethod = null;
+    throw lastErr || new Error("sin metodo de escritura");
+  }
+
   function send(cmd) {
     if (!chr) return;
     const data = enc.encode(cmd);
-    sendQueue = sendQueue.then(() => (canNoResp ? chr.writeValueWithoutResponse(data) : chr.writeValueWithResponse(data)))
+    sendQueue = sendQueue.then(() => writeData(data)).then(() => showMsg(""))
       .catch((e) => showMsg("Error al enviar: " + errText(e)));
   }
 
